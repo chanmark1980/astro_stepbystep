@@ -1,0 +1,1275 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" class="scroll-smooth">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gemini × Astro × Cloudflare 零成本建站與 Markdown 自動化更新實戰指南</title>
+  <!-- 載入 Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- 載入 Google Fonts (Inter, JetBrains Mono, Noto Sans TC) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            navy: '#0F172A',
+            techblue: '#2563EB',
+            cloudorange: '#F97316',
+            surface: '#F8FAFC',
+          },
+          fontFamily: {
+            sans: ['Inter', 'Arial', '微軟正黑體', 'Microsoft JhengHei', 'Noto Sans TC', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+
+  <style>
+    body {
+      background-color: #FFFFFF;
+      color: #0F172A;
+      font-family: 'Inter', Arial, '微軟正黑體', 'Microsoft JhengHei', 'Noto Sans TC', sans-serif;
+    }
+
+    /* 自訂捲軸樣式 */
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #F8FAFC;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #CBD5E1;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94A3B8;
+    }
+
+    /* 導覽列啟動狀態 */
+    .nav-link.active {
+      background-color: #EFF6FF;
+      color: #2563EB;
+      font-weight: 700;
+      border-left: 3px solid #2563EB;
+    }
+
+    /* 完成步驟的卡片視覺回饋 */
+    .step-card.completed {
+      border-color: #BBF7D0;
+      background-color: #F0FDF4;
+    }
+    .step-card.completed .step-badge {
+      background-color: #16A34A;
+      color: #FFFFFF;
+    }
+
+    /* 終端機程式碼區塊 */
+    .terminal-block {
+      background-color: #0F172A;
+      color: #E2E8F0;
+    }
+
+    /* 避免錨點跳轉被頂部手機選單遮擋 */
+    section[id], article[id] {
+      scroll-margin-top: 5.5rem;
+    }
+  </style>
+</head>
+<body class="antialiased selection:bg-blue-100 selection:text-techblue">
+
+  <!-- Toast 通知訊息盒（取代 alert） -->
+  <div id="toast" class="fixed bottom-6 right-6 z-50 hidden items-center gap-2.5 rounded-xl bg-navy px-4 py-3 text-sm font-medium text-white shadow-xl transition-all duration-300">
+    <svg class="h-5 w-5 text-emerald-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+      <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+    </svg>
+    <span id="toast-message">已成功複製到剪貼簿</span>
+  </div>
+
+  <!-- 手機版頂部固定導覽列 -->
+  <header class="sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur lg:hidden">
+    <div class="flex items-center justify-between px-4 py-3">
+      <div class="flex items-center gap-2">
+        <span class="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-techblue to-cloudorange text-sm font-bold text-white shadow-sm">G</span>
+        <div>
+          <p class="text-sm font-bold text-navy leading-tight">Gemini × Astro 實戰指南</p>
+          <p class="text-xs text-slate-500">進度：<span id="mobile-progress-text" class="font-semibold text-techblue">0 / 10</span></p>
+        </div>
+      </div>
+      <button id="mobile-menu-btn" type="button" aria-label="展開步驟選單" class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-surface px-3 py-2 text-xs font-semibold text-navy hover:bg-slate-100">
+        <span>步驟選單</span>
+        <svg id="mobile-menu-icon" class="h-4 w-4 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+        </svg>
+      </button>
+    </div>
+    <!-- 手機版進度條 -->
+    <div class="h-1 w-full bg-slate-100">
+      <div id="mobile-progress-bar" class="h-full bg-gradient-to-r from-techblue to-cloudorange transition-all duration-300" style="width: 0%"></div>
+    </div>
+    <!-- 手機版展開選單 -->
+    <nav id="mobile-menu" class="hidden max-h-[70vh] overflow-y-auto border-t border-slate-200 bg-white px-4 py-3 shadow-lg">
+      <div class="grid grid-cols-1 gap-1 text-sm">
+        <a href="#hero" class="mobile-nav-link rounded-lg px-3 py-2 font-medium text-slate-700 hover:bg-slate-100">總覽與架構圖</a>
+        <p class="mt-2 px-3 text-xs font-bold uppercase tracking-wider text-slate-400">階段一：環境與建站</p>
+        <a href="#step-1" class="mobile-nav-link rounded-lg px-3 py-2 text-slate-700 hover:bg-slate-100">01. 安裝工具與註冊帳號</a>
+        <a href="#step-2" class="mobile-nav-link rounded-lg px-3 py-2 text-slate-700 hover:bg-slate-100">02. 用 Gemini 生成 Astro 程式碼</a>
+        <a href="#step-3" class="mobile-nav-link rounded-lg px-3 py-2 text-slate-700 hover:bg-slate-100">03. 建立本地 Astro 專案</a>
+        <a href="#step-4" class="mobile-nav-link rounded-lg px-3 py-2 text-slate-700 hover:bg-slate-100">04. 放入程式碼與認識結構</a>
+        <a href="#step-5" class="mobile-nav-link rounded-lg px-3 py-2 text-slate-700 hover:bg-slate-100">05. 本地預覽與編譯測試</a>
+        <p class="mt-2 px-3 text-xs font-bold uppercase tracking-wider text-slate-400">階段二：部署上線</p>
+        <a href="#step-6" class="mobile-nav-link rounded-lg px-3 py-2 text-slate-700 hover:bg-slate-100">06. 加入 Cloudflare 設定檔</a>
+        <a href="#step-7" class="mobile-nav-link rounded-lg px-3 py-2 text-slate-700 hover:bg-slate-100">07. 推送專案至 GitHub</a>
+        <a href="#step-8" class="mobile-nav-link rounded-lg px-3 py-2 text-slate-700 hover:bg-slate-100">08. 連接 Cloudflare 正式上線</a>
+        <p class="mt-2 px-3 text-xs font-bold uppercase tracking-wider text-slate-400">階段三：.md 日常更新</p>
+        <a href="#step-9" class="mobile-nav-link rounded-lg px-3 py-2 text-slate-700 hover:bg-slate-100">09. 開啟 Markdown 文章系統</a>
+        <a href="#step-10" class="mobile-nav-link rounded-lg px-3 py-2 text-slate-700 hover:bg-slate-100">10. 日常純 .md 更新工作流</a>
+        <p class="mt-2 px-3 text-xs font-bold uppercase tracking-wider text-cloudorange">終極武器</p>
+        <a href="#skill-section" class="mobile-nav-link rounded-lg bg-orange-50 px-3 py-2 font-bold text-cloudorange hover:bg-orange-100">★ 一鍵複製完整教學 Skill</a>
+      </div>
+    </nav>
+  </header>
+
+  <!-- 主容器：桌面版左側固定導覽 + 右側教學內容 -->
+  <div class="mx-auto flex max-w-7xl">
+
+    <!-- 桌面版左側固定步驟導覽列 (Sticky Sidebar) -->
+    <aside class="hidden w-72 shrink-0 border-r border-slate-200 bg-white lg:block">
+      <div class="sticky top-0 flex h-screen flex-col justify-between overflow-y-auto px-5 py-7">
+        <div>
+          <!-- 品牌標題 -->
+          <a href="#hero" class="flex items-center gap-3 pb-6">
+            <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-techblue to-cloudorange text-lg font-extrabold text-white shadow-md">
+              A
+            </div>
+            <div>
+              <div class="text-sm font-extrabold tracking-tight text-navy">Gemini × Astro</div>
+              <div class="text-xs font-medium text-slate-500">Cloudflare 零成本建站課</div>
+            </div>
+          </a>
+
+          <!-- 學習進度卡片 -->
+          <div class="mb-6 rounded-xl border border-slate-200 bg-surface p-4">
+            <div class="mb-2 flex items-center justify-between text-xs font-bold">
+              <span class="text-slate-600">課堂實作進度</span>
+              <span id="sidebar-progress-text" class="text-techblue">已完成 0 / 10 步驟</span>
+            </div>
+            <div class="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+              <div id="sidebar-progress-bar" class="h-full rounded-full bg-gradient-to-r from-techblue to-cloudorange transition-all duration-500" style="width: 0%"></div>
+            </div>
+            <button id="reset-progress-btn" type="button" class="mt-2.5 text-[11px] font-medium text-slate-400 underline hover:text-slate-600">
+              重設進度紀錄
+            </button>
+          </div>
+
+          <!-- 步驟導覽清單 -->
+          <nav class="space-y-1 text-sm" aria-label="教學步驟導覽">
+            <p class="px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">階段一：環境與建站</p>
+            <a href="#step-1" data-step="1" class="nav-link flex items-center justify-between rounded-r-lg px-3 py-2 text-slate-600 transition hover:bg-slate-50 hover:text-navy">
+              <span class="truncate">01. 安裝工具與註冊帳號</span>
+              <span class="nav-check hidden text-emerald-600">✓</span>
+            </a>
+            <a href="#step-2" data-step="2" class="nav-link flex items-center justify-between rounded-r-lg px-3 py-2 text-slate-600 transition hover:bg-slate-50 hover:text-navy">
+              <span class="truncate">02. Gemini 生成程式碼</span>
+              <span class="nav-check hidden text-emerald-600">✓</span>
+            </a>
+            <a href="#step-3" data-step="3" class="nav-link flex items-center justify-between rounded-r-lg px-3 py-2 text-slate-600 transition hover:bg-slate-50 hover:text-navy">
+              <span class="truncate">03. 建立本地 Astro 專案</span>
+              <span class="nav-check hidden text-emerald-600">✓</span>
+            </a>
+            <a href="#step-4" data-step="4" class="nav-link flex items-center justify-between rounded-r-lg px-3 py-2 text-slate-600 transition hover:bg-slate-50 hover:text-navy">
+              <span class="truncate">04. 放入程式碼與結構</span>
+              <span class="nav-check hidden text-emerald-600">✓</span>
+            </a>
+            <a href="#step-5" data-step="5" class="nav-link flex items-center justify-between rounded-r-lg px-3 py-2 text-slate-600 transition hover:bg-slate-50 hover:text-navy">
+              <span class="truncate">05. 本地預覽與編譯測試</span>
+              <span class="nav-check hidden text-emerald-600">✓</span>
+            </a>
+
+            <p class="px-3 pt-4 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">階段二：部署上線</p>
+            <a href="#step-6" data-step="6" class="nav-link flex items-center justify-between rounded-r-lg px-3 py-2 text-slate-600 transition hover:bg-slate-50 hover:text-navy">
+              <span class="truncate">06. Cloudflare 部署設定</span>
+              <span class="nav-check hidden text-emerald-600">✓</span>
+            </a>
+            <a href="#step-7" data-step="7" class="nav-link flex items-center justify-between rounded-r-lg px-3 py-2 text-slate-600 transition hover:bg-slate-50 hover:text-navy">
+              <span class="truncate">07. 推送專案至 GitHub</span>
+              <span class="nav-check hidden text-emerald-600">✓</span>
+            </a>
+            <a href="#step-8" data-step="8" class="nav-link flex items-center justify-between rounded-r-lg px-3 py-2 text-slate-600 transition hover:bg-slate-50 hover:text-navy">
+              <span class="truncate">08. 連接 Cloudflare 上線</span>
+              <span class="nav-check hidden text-emerald-600">✓</span>
+            </a>
+
+            <p class="px-3 pt-4 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">階段三：.md 日常更新</p>
+            <a href="#step-9" data-step="9" class="nav-link flex items-center justify-between rounded-r-lg px-3 py-2 text-slate-600 transition hover:bg-slate-50 hover:text-navy">
+              <span class="truncate">09. 開啟 .md 文章系統</span>
+              <span class="nav-check hidden text-emerald-600">✓</span>
+            </a>
+            <a href="#step-10" data-step="10" class="nav-link flex items-center justify-between rounded-r-lg px-3 py-2 text-slate-600 transition hover:bg-slate-50 hover:text-navy">
+              <span class="truncate">10. 日常純 .md 更新流</span>
+              <span class="nav-check hidden text-emerald-600">✓</span>
+            </a>
+
+            <div class="pt-4">
+              <a href="#skill-section" class="flex items-center gap-2 rounded-xl border border-orange-200 bg-orange-50 px-3 py-2.5 text-xs font-bold text-cloudorange transition hover:bg-orange-100">
+                <span>⚡</span>
+                <span>終極武器：完整教學 Skill</span>
+              </a>
+            </div>
+          </nav>
+        </div>
+
+        <div class="mt-6 border-t border-slate-100 pt-4 text-[11px] text-slate-400">
+          專為課堂教學與實作設計 · 2026
+        </div>
+      </div>
+    </aside>
+
+    <!-- 右側主要教學內容區 -->
+    <main class="min-w-0 flex-1 px-4 py-8 sm:px-8 lg:px-12 lg:py-12">
+
+      <!-- 1. 頂部 Hero 教學總覽區 -->
+      <section id="hero" class="mb-12 rounded-3xl border border-slate-200 bg-surface p-6 sm:p-10">
+        <div class="mb-4 inline-flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50 px-3.5 py-1 text-xs font-bold text-techblue">
+          <span class="h-2 w-2 rounded-full bg-techblue"></span>
+          課堂實作手冊 · 零伺服器費用
+        </div>
+
+        <h1 class="mb-4 text-3xl font-black tracking-tight text-navy sm:text-4xl lg:text-5xl lg:leading-tight">
+          Gemini × Astro × Cloudflare<br />
+          <span class="bg-gradient-to-r from-techblue to-cloudorange bg-clip-text text-transparent">零成本建站與 Markdown 自動化更新</span>
+        </h1>
+
+        <p class="mb-8 max-w-3xl text-base leading-relaxed text-slate-600 sm:text-lg">
+          本指南帶你從零開始，透過 <strong>Gemini</strong> 撰寫現代化程式碼、使用 <strong>Astro 5</strong> 建構極速靜態網站、經由 <strong>GitHub</strong> 管理版本，並免費部署至 <strong>Cloudflare</strong> 全球邊緣網路。上線後更可直接使用 <strong>Markdown (.md)</strong> 輕鬆發布新文章。
+        </p>
+
+        <!-- 純 HTML/CSS/SVG 流程視覺架構圖 -->
+        <div class="mb-8 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <p class="mb-4 text-xs font-bold uppercase tracking-wider text-slate-400">完整自動化建站工作流 Architecture</p>
+          <div class="grid grid-cols-1 items-center gap-3 md:grid-cols-9">
+            <!-- Node 1: Gemini -->
+            <div class="flex flex-col items-center rounded-xl border border-blue-100 bg-blue-50/60 p-3 text-center md:col-span-1 lg:col-span-1">
+              <div class="mb-1.5 flex h-9 w-9 items-center justify-center rounded-lg bg-techblue text-white shadow-sm">
+                <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09z" />
+                </svg>
+              </div>
+              <span class="text-xs font-bold text-navy">Gemini</span>
+              <span class="text-[10px] text-slate-500">生成程式碼</span>
+            </div>
+
+            <!-- Arrow -->
+            <div class="flex justify-center text-slate-300">
+              <svg class="h-5 w-5 rotate-90 md:rotate-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M13 7l5 5m0 0l-5 5m5-5H6" />
+              </svg>
+            </div>
+
+            <!-- Node 2: Astro -->
+            <div class="flex flex-col items-center rounded-xl border border-orange-100 bg-orange-50/60 p-3 text-center md:col-span-1">
+              <div class="mb-1.5 flex h-9 w-9 items-center justify-center rounded-lg bg-cloudorange text-white shadow-sm">
+                <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M15.59 14.37a6 6 0 01-5.84 7.38v-4.8m5.84-2.58a14.98 14.98 0 006.16-12.12A14.98 14.98 0 009.631 8.41m5.96 5.96a14.926 14.926 0 01-5.841 2.58m-.119-8.54a6 6 0 00-7.381 5.84h4.8m2.581-5.84a14.927 14.927 0 00-2.58 5.84m2.699 2.7c-.103.021-.207.041-.311.06a15.09 15.09 0 01-2.448-2.448 14.9 14.9 0 01.06-.312m-2.24 2.39a4.493 4.493 0 00-1.757 4.306 4.493 4.493 0 004.306-1.758M16.5 9a1.5 1.5 0 11-3 0 1.5 1.5 0 013 0z" />
+                </svg>
+              </div>
+              <span class="text-xs font-bold text-navy">Astro 5</span>
+              <span class="text-[10px] text-slate-500">建構靜態站</span>
+            </div>
+
+            <!-- Arrow -->
+            <div class="flex justify-center text-slate-300">
+              <svg class="h-5 w-5 rotate-90 md:rotate-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M13 7l5 5m0 0l-5 5m5-5H6" />
+              </svg>
+            </div>
+
+            <!-- Node 3: GitHub -->
+            <div class="flex flex-col items-center rounded-xl border border-slate-200 bg-slate-50 p-3 text-center md:col-span-1">
+              <div class="mb-1.5 flex h-9 w-9 items-center justify-center rounded-lg bg-navy text-white shadow-sm">
+                <svg class="h-5 w-5" fill="currentColor" viewBox="0 0 24 24">
+                  <path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z" />
+                </svg>
+              </div>
+              <span class="text-xs font-bold text-navy">GitHub</span>
+              <span class="text-[10px] text-slate-500">版本控制</span>
+            </div>
+
+            <!-- Arrow -->
+            <div class="flex justify-center text-slate-300">
+              <svg class="h-5 w-5 rotate-90 md:rotate-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M13 7l5 5m0 0l-5 5m5-5H6" />
+              </svg>
+            </div>
+
+            <!-- Node 4: Cloudflare -->
+            <div class="flex flex-col items-center rounded-xl border border-orange-100 bg-orange-50/60 p-3 text-center md:col-span-1">
+              <div class="mb-1.5 flex h-9 w-9 items-center justify-center rounded-lg bg-cloudorange text-white shadow-sm">
+                <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 15a4.5 4.5 0 004.5 4.5H18a3.75 3.75 0 001.332-7.257 3 3 0 00-3.758-3.848 5.25 5.25 0 00-10.233 2.33A4.502 4.502 0 002.25 15z" />
+                </svg>
+              </div>
+              <span class="text-xs font-bold text-navy">Cloudflare</span>
+              <span class="text-[10px] text-slate-500">全球免費部署</span>
+            </div>
+
+            <!-- Arrow -->
+            <div class="flex justify-center text-slate-300">
+              <svg class="h-5 w-5 rotate-90 md:rotate-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M13 7l5 5m0 0l-5 5m5-5H6" />
+              </svg>
+            </div>
+
+            <!-- Node 5: Markdown -->
+            <div class="flex flex-col items-center rounded-xl border border-emerald-100 bg-emerald-50/60 p-3 text-center md:col-span-1">
+              <div class="mb-1.5 flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-600 text-white shadow-sm">
+                <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
+                </svg>
+              </div>
+              <span class="text-xs font-bold text-navy">Markdown</span>
+              <span class="text-[10px] text-slate-500">日常極速更新</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 階段快速跳轉按鈕 -->
+        <div class="flex flex-wrap items-center gap-2.5">
+          <a href="#step-1" class="inline-flex items-center gap-2 rounded-xl bg-navy px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800">
+            <span>階段一：環境與建站</span>
+            <span class="rounded bg-white/15 px-1.5 py-0.5 text-xs">Step 1–5</span>
+          </a>
+          <a href="#step-6" class="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-navy shadow-sm transition hover:border-techblue hover:text-techblue">
+            <span>階段二：部署上線</span>
+            <span class="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-500">Step 6–8</span>
+          </a>
+          <a href="#step-9" class="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-navy shadow-sm transition hover:border-techblue hover:text-techblue">
+            <span>階段三：.md 日常更新</span>
+            <span class="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-500">Step 9–10</span>
+          </a>
+          <a href="#skill-section" class="inline-flex items-center gap-2 rounded-xl bg-cloudorange px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-orange-600">
+            <span>⚡ 終極武器：一鍵複製 Skill</span>
+          </a>
+        </div>
+      </section>
+
+      <!-- =========================================================
+           階段一：環境準備與 Astro 建站 (Steps 1 - 5)
+           ========================================================= -->
+      <div class="mb-6 flex items-center gap-3">
+        <span class="rounded-lg bg-blue-100 px-3 py-1 text-xs font-extrabold text-techblue">階段一</span>
+        <h2 class="text-xl font-extrabold text-navy sm:text-2xl">環境準備與本地建站</h2>
+      </div>
+
+      <div class="space-y-8 mb-16">
+
+        <!-- STEP 1 -->
+        <article id="step-1" data-step-id="1" class="step-card rounded-2xl border border-slate-200 bg-surface p-6 transition-all sm:p-8">
+          <div class="mb-5 flex flex-wrap items-start justify-between gap-4">
+            <div class="flex items-center gap-3.5">
+              <span class="step-badge flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-navy text-base font-extrabold text-white">01</span>
+              <div>
+                <div class="mb-1 flex items-center gap-2">
+                  <span class="rounded-md bg-white px-2 py-0.5 text-xs font-semibold text-slate-500 border border-slate-200">⏱ 預估 10 分鐘</span>
+                  <span class="rounded-md bg-blue-50 px-2 py-0.5 text-xs font-semibold text-techblue">事前準備</span>
+                </div>
+                <h3 class="text-xl font-bold text-navy">安裝必備工具與註冊帳號</h3>
+              </div>
+            </div>
+            <label class="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 shadow-sm transition hover:border-emerald-400">
+              <input type="checkbox" class="step-checkbox h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500" data-step="1" />
+              <span>標記完成</span>
+            </label>
+          </div>
+
+          <p class="mb-4 text-sm leading-relaxed text-slate-600">
+            開始實作前，請先在電腦安裝以下 3 款免費開發工具，並註冊好免費帳號（皆無需綁定信用卡）：
+          </p>
+
+          <div class="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div class="rounded-xl border border-slate-200 bg-white p-3.5">
+              <div class="font-bold text-navy text-sm">1. Node.js (LTS 長期支援版)</div>
+              <p class="mt-1 text-xs text-slate-500">建議安裝 v20 或 v22 LTS，負責執行 Astro 框架。<br />官網：<a href="https://nodejs.org" target="_blank" rel="noopener" class="text-techblue underline">nodejs.org</a></p>
+            </div>
+            <div class="rounded-xl border border-slate-200 bg-white p-3.5">
+              <div class="font-bold text-navy text-sm">2. Git 版本控制工具</div>
+              <p class="mt-1 text-xs text-slate-500">負責將本地程式碼安全推送到 GitHub。<br />官網：<a href="https://git-scm.com" target="_blank" rel="noopener" class="text-techblue underline">git-scm.com</a></p>
+            </div>
+            <div class="rounded-xl border border-slate-200 bg-white p-3.5">
+              <div class="font-bold text-navy text-sm">3. VS Code 編輯器</div>
+              <p class="mt-1 text-xs text-slate-500">最受歡迎的免費程式碼編輯器，內建終端機。<br />官網：<a href="https://code.visualstudio.com" target="_blank" rel="noopener" class="text-techblue underline">code.visualstudio.com</a></p>
+            </div>
+            <div class="rounded-xl border border-slate-200 bg-white p-3.5">
+              <div class="font-bold text-navy text-sm">4. GitHub 與 Cloudflare 帳號</div>
+              <p class="mt-1 text-xs text-slate-500">分別註冊 <a href="https://github.com" target="_blank" rel="noopener" class="text-techblue underline">GitHub</a> 與 <a href="https://dash.cloudflare.com" target="_blank" rel="noopener" class="text-techblue underline">Cloudflare</a> 免費帳號。</p>
+            </div>
+          </div>
+
+          <p class="mb-2 text-xs font-bold text-slate-500">安裝完成後，打開終端機（Windows 用 PowerShell，Mac 用 Terminal）輸入以下指令驗證：</p>
+          <div class="terminal-block overflow-hidden rounded-xl border border-slate-800 shadow-sm">
+            <div class="flex items-center justify-between border-b border-slate-800 bg-slate-900/90 px-4 py-2">
+              <div class="flex items-center gap-1.5">
+                <span class="h-2.5 w-2.5 rounded-full bg-rose-500"></span>
+                <span class="h-2.5 w-2.5 rounded-full bg-amber-400"></span>
+                <span class="h-2.5 w-2.5 rounded-full bg-emerald-500"></span>
+                <span class="ml-2 font-mono text-xs text-slate-400">Terminal · 驗證環境</span>
+              </div>
+              <button type="button" class="copy-btn inline-flex items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-1 text-xs font-semibold text-slate-200 transition hover:bg-slate-700" data-copy-target="code-step-1">
+                <span>一鍵複製</span>
+              </button>
+            </div>
+            <pre class="overflow-x-auto p-4 font-mono text-sm leading-relaxed"><code id="code-step-1">node -v
+git -v</code></pre>
+          </div>
+        </article>
+
+        <!-- STEP 2 -->
+        <article id="step-2" data-step-id="2" class="step-card rounded-2xl border border-slate-200 bg-surface p-6 transition-all sm:p-8">
+          <div class="mb-5 flex flex-wrap items-start justify-between gap-4">
+            <div class="flex items-center gap-3.5">
+              <span class="step-badge flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-navy text-base font-extrabold text-white">02</span>
+              <div>
+                <div class="mb-1 flex items-center gap-2">
+                  <span class="rounded-md bg-white px-2 py-0.5 text-xs font-semibold text-slate-500 border border-slate-200">⏱ 預估 5 分鐘</span>
+                  <span class="rounded-md bg-blue-50 px-2 py-0.5 text-xs font-semibold text-techblue">AI 生成</span>
+                </div>
+                <h3 class="text-xl font-bold text-navy">用 Gemini 規劃並生成 Astro 程式碼</h3>
+              </div>
+            </div>
+            <label class="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 shadow-sm transition hover:border-emerald-400">
+              <input type="checkbox" class="step-checkbox h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500" data-step="2" />
+              <span>標記完成</span>
+            </label>
+          </div>
+
+          <p class="mb-4 text-sm leading-relaxed text-slate-600">
+            不要只對 Gemini 說「幫我寫一個網頁」，而是明確要求 <strong>Astro 語法、Tailwind CSS 與標準資料夾結構</strong>。請複製以下結構化 Prompt 發給 Gemini，並將中括號 <code class="rounded bg-slate-200 px-1.5 py-0.5 font-mono text-xs text-navy">[ ]</code> 替換為你的主題：
+          </p>
+
+          <!-- Prompt 區塊 (淺色風格) -->
+          <div class="overflow-hidden rounded-xl border border-blue-200 bg-white shadow-sm">
+            <div class="flex items-center justify-between border-b border-blue-100 bg-blue-50/70 px-4 py-2.5">
+              <span class="text-xs font-bold text-techblue">✨ Gemini 建站提示詞（Prompt）</span>
+              <button type="button" class="copy-btn inline-flex items-center gap-1.5 rounded-lg bg-techblue px-3 py-1 text-xs font-semibold text-white transition hover:bg-blue-700" data-copy-target="prompt-step-2">
+                <span>一鍵複製 Prompt</span>
+              </button>
+            </div>
+            <pre class="overflow-x-auto whitespace-pre-wrap p-4 font-mono text-xs leading-relaxed text-slate-700 sm:text-sm"><code id="prompt-step-2">請幫我設計一個 [個人作品集 / 咖啡店品牌 / 技術部落格] 網站，使用 Astro 框架與 Tailwind CSS。
+
+需求如下：
+1. 網站語言：繁體中文
+2. 風格配色：[純白留白專業風 / 極簡深色科技風]，必須支援手機版 RWD 響應式排版。
+3. 頁面區塊：導覽列（Navbar）、主視覺區（Hero）、核心服務或作品展示卡片（3 張）、關於我們、頁尾（Footer）。
+4. 請直接按照 Astro 的資料夾結構，分別提供以下檔案的完整程式碼：
+   - src/layouts/Layout.astro（共用外框與 SEO Meta 標籤）
+   - src/pages/index.astro（首頁內容）
+   - src/components/Navbar.astro（導覽列元件）</code></pre>
+          </div>
+        </article>
+
+        <!-- STEP 3 -->
+        <article id="step-3" data-step-id="3" class="step-card rounded-2xl border border-slate-200 bg-surface p-6 transition-all sm:p-8">
+          <div class="mb-5 flex flex-wrap items-start justify-between gap-4">
+            <div class="flex items-center gap-3.5">
+              <span class="step-badge flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-navy text-base font-extrabold text-white">03</span>
+              <div>
+                <div class="mb-1 flex items-center gap-2">
+                  <span class="rounded-md bg-white px-2 py-0.5 text-xs font-semibold text-slate-500 border border-slate-200">⏱ 預估 5 分鐘</span>
+                  <span class="rounded-md bg-orange-50 px-2 py-0.5 text-xs font-semibold text-cloudorange">Astro CLI</span>
+                </div>
+                <h3 class="text-xl font-bold text-navy">在本地建立 Astro 專案</h3>
+              </div>
+            </div>
+            <label class="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 shadow-sm transition hover:border-emerald-400">
+              <input type="checkbox" class="step-checkbox h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500" data-step="3" />
+              <span>標記完成</span>
+            </label>
+          </div>
+
+          <p class="mb-3 text-sm leading-relaxed text-slate-600">
+            打開終端機，切換到你想存放專案的位置（例如桌面 <code class="rounded bg-slate-200 px-1.5 py-0.5 font-mono text-xs">cd Desktop</code>），執行官方初始化指令：
+          </p>
+
+          <div class="terminal-block mb-4 overflow-hidden rounded-xl border border-slate-800 shadow-sm">
+            <div class="flex items-center justify-between border-b border-slate-800 bg-slate-900/90 px-4 py-2">
+              <span class="font-mono text-xs text-slate-400">Terminal · 初始化 Astro</span>
+              <button type="button" class="copy-btn rounded-lg bg-slate-800 px-3 py-1 text-xs font-semibold text-slate-200 transition hover:bg-slate-700" data-copy-target="code-step-3a">一鍵複製</button>
+            </div>
+            <pre class="overflow-x-auto p-4 font-mono text-sm"><code id="code-step-3a">npm create astro@latest</code></pre>
+          </div>
+
+          <div class="mb-5 rounded-xl border border-slate-200 bg-white p-4 text-sm">
+            <p class="mb-2 font-bold text-navy">終端機互動選項這樣選：</p>
+            <ul class="space-y-1.5 text-xs text-slate-600 sm:text-sm">
+              <li>1. <strong>Where should we create your new project?</strong> → 輸入 <code class="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-techblue">my-astro-site</code></li>
+              <li>2. <strong>How would you like to start your new project?</strong> → 選 <code class="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-navy">A basic, minimal starter</code></li>
+              <li>3. <strong>Install dependencies?</strong> → 選 <strong class="text-emerald-600">Yes</strong></li>
+              <li>4. <strong>Initialize a new git repository?</strong> → 選 <strong class="text-emerald-600">Yes</strong></li>
+            </ul>
+          </div>
+
+          <p class="mb-2 text-sm text-slate-600">接著進入專案資料夾，一鍵安裝 Tailwind CSS（過程中提示全選 <strong>Yes</strong>）：</p>
+          <div class="terminal-block overflow-hidden rounded-xl border border-slate-800 shadow-sm">
+            <div class="flex items-center justify-between border-b border-slate-800 bg-slate-900/90 px-4 py-2">
+              <span class="font-mono text-xs text-slate-400">Terminal · 安裝 Tailwind CSS</span>
+              <button type="button" class="copy-btn rounded-lg bg-slate-800 px-3 py-1 text-xs font-semibold text-slate-200 transition hover:bg-slate-700" data-copy-target="code-step-3b">一鍵複製</button>
+            </div>
+            <pre class="overflow-x-auto p-4 font-mono text-sm"><code id="code-step-3b">cd my-astro-site
+npx astro add tailwind</code></pre>
+          </div>
+        </article>
+
+        <!-- STEP 4 -->
+        <article id="step-4" data-step-id="4" class="step-card rounded-2xl border border-slate-200 bg-surface p-6 transition-all sm:p-8">
+          <div class="mb-5 flex flex-wrap items-start justify-between gap-4">
+            <div class="flex items-center gap-3.5">
+              <span class="step-badge flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-navy text-base font-extrabold text-white">04</span>
+              <div>
+                <div class="mb-1 flex items-center gap-2">
+                  <span class="rounded-md bg-white px-2 py-0.5 text-xs font-semibold text-slate-500 border border-slate-200">⏱ 預估 5 分鐘</span>
+                  <span class="rounded-md bg-slate-200 px-2 py-0.5 text-xs font-semibold text-navy">檔案架構</span>
+                </div>
+                <h3 class="text-xl font-bold text-navy">將 Gemini 生成的程式碼放進專案</h3>
+              </div>
+            </div>
+            <label class="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 shadow-sm transition hover:border-emerald-400">
+              <input type="checkbox" class="step-checkbox h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500" data-step="4" />
+              <span>標記完成</span>
+            </label>
+          </div>
+
+          <p class="mb-4 text-sm leading-relaxed text-slate-600">
+            用 <strong>VS Code</strong> 打開 <code class="rounded bg-slate-200 px-1.5 py-0.5 font-mono text-xs">my-astro-site</code> 資料夾，將步驟 2 中 Gemini 生成的程式碼貼到對應位置並儲存（若資料夾尚未建立，在左側欄右鍵新增即可）：
+          </p>
+
+          <!-- 視覺化 Astro 資料夾樹狀結構 -->
+          <div class="rounded-xl border border-slate-200 bg-white p-5 font-mono text-xs sm:text-sm">
+            <div class="mb-2 font-bold text-navy">📁 my-astro-site/</div>
+            <div class="ml-4 space-y-2 border-l-2 border-slate-200 pl-4">
+              <div class="flex flex-wrap items-baseline gap-2">
+                <span class="font-bold text-amber-600">📁 public/</span>
+                <span class="font-sans text-xs text-slate-500">→ 存放圖片、favicon.svg 等不需編譯的靜態檔案</span>
+              </div>
+              <div>
+                <span class="font-bold text-techblue">📁 src/</span>
+                <div class="mt-2 ml-4 space-y-2 border-l-2 border-blue-100 pl-4">
+                  <div class="flex flex-wrap items-baseline gap-2">
+                    <span class="font-semibold text-navy">📁 layouts/Layout.astro</span>
+                    <span class="font-sans text-xs text-slate-500">→ 共用網頁外框、&lt;head&gt; 與 SEO 設定</span>
+                  </div>
+                  <div class="flex flex-wrap items-baseline gap-2">
+                    <span class="font-semibold text-navy">📁 components/Navbar.astro</span>
+                    <span class="font-sans text-xs text-slate-500">→ 可重複使用的導覽列、按鈕、頁尾元件</span>
+                  </div>
+                  <div class="flex flex-wrap items-baseline gap-2">
+                    <span class="font-semibold text-emerald-700">📁 pages/index.astro</span>
+                    <span class="font-sans text-xs text-slate-500">→ 網站首頁（每新增一個 .astro 就多一個網址）</span>
+                  </div>
+                </div>
+              </div>
+              <div class="flex flex-wrap items-baseline gap-2">
+                <span class="text-slate-600">📄 astro.config.mjs</span>
+                <span class="font-sans text-xs text-slate-500">→ Astro 核心設定檔</span>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- STEP 5 -->
+        <article id="step-5" data-step-id="5" class="step-card rounded-2xl border border-slate-200 bg-surface p-6 transition-all sm:p-8">
+          <div class="mb-5 flex flex-wrap items-start justify-between gap-4">
+            <div class="flex items-center gap-3.5">
+              <span class="step-badge flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-navy text-base font-extrabold text-white">05</span>
+              <div>
+                <div class="mb-1 flex items-center gap-2">
+                  <span class="rounded-md bg-white px-2 py-0.5 text-xs font-semibold text-slate-500 border border-slate-200">⏱ 預估 5 分鐘</span>
+                  <span class="rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">預覽除錯</span>
+                </div>
+                <h3 class="text-xl font-bold text-navy">在本地預覽與編譯測試</h3>
+              </div>
+            </div>
+            <label class="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 shadow-sm transition hover:border-emerald-400">
+              <input type="checkbox" class="step-checkbox h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500" data-step="5" />
+              <span>標記完成</span>
+            </label>
+          </div>
+
+          <p class="mb-3 text-sm leading-relaxed text-slate-600">
+            在 VS Code 按 <kbd class="rounded border border-slate-300 bg-white px-1.5 py-0.5 font-mono text-xs">Ctrl + ~</kbd> 開啟內建終端機，啟動本地預覽伺服器（預設網址為 <code class="font-mono text-xs text-techblue">http://localhost:4321</code>）：
+          </p>
+
+          <div class="terminal-block mb-4 overflow-hidden rounded-xl border border-slate-800 shadow-sm">
+            <div class="flex items-center justify-between border-b border-slate-800 bg-slate-900/90 px-4 py-2">
+              <span class="font-mono text-xs text-slate-400">Terminal · 啟動預覽與正式編譯</span>
+              <button type="button" class="copy-btn rounded-lg bg-slate-800 px-3 py-1 text-xs font-semibold text-slate-200 transition hover:bg-slate-700" data-copy-target="code-step-5">一鍵複製</button>
+            </div>
+            <pre class="overflow-x-auto p-4 font-mono text-sm"><code id="code-step-5"># 1. 啟動即時預覽伺服器
+npm run dev
+
+# 2. 確認畫面無誤後，按 Ctrl+C 停止，再執行正式編譯測試（產出 dist/）
+npm run build</code></pre>
+          </div>
+
+          <div class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs leading-relaxed text-amber-900 sm:text-sm">
+            <strong>💡 課堂排錯秘訣：</strong>如果執行時出現紅色錯誤訊息，不要緊張！直接把終端機的整段錯誤文字複製貼回給 Gemini，說：<em>「我執行 npm run dev 出現這個錯誤，請幫我修正對應檔案的完整程式碼」</em>即可快速解決。
+          </div>
+        </article>
+      </div>
+
+      <!-- =========================================================
+           階段二：GitHub 與 Cloudflare 部署上線 (Steps 6 - 8)
+           ========================================================= -->
+      <div class="mb-6 flex items-center gap-3">
+        <span class="rounded-lg bg-orange-100 px-3 py-1 text-xs font-extrabold text-cloudorange">階段二</span>
+        <h2 class="text-xl font-extrabold text-navy sm:text-2xl">推送 GitHub 與 Cloudflare 全球部署</h2>
+      </div>
+
+      <div class="space-y-8 mb-16">
+
+        <!-- STEP 6 -->
+        <article id="step-6" data-step-id="6" class="step-card rounded-2xl border border-slate-200 bg-surface p-6 transition-all sm:p-8">
+          <div class="mb-5 flex flex-wrap items-start justify-between gap-4">
+            <div class="flex items-center gap-3.5">
+              <span class="step-badge flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-navy text-base font-extrabold text-white">06</span>
+              <div>
+                <div class="mb-1 flex items-center gap-2">
+                  <span class="rounded-md bg-white px-2 py-0.5 text-xs font-semibold text-slate-500 border border-slate-200">⏱ 預估 5 分鐘</span>
+                  <span class="rounded-md bg-orange-50 px-2 py-0.5 text-xs font-semibold text-cloudorange">Cloudflare Workers</span>
+                </div>
+                <h3 class="text-xl font-bold text-navy">加入 Cloudflare 部署設定檔</h3>
+              </div>
+            </div>
+            <label class="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 shadow-sm transition hover:border-emerald-400">
+              <input type="checkbox" class="step-checkbox h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500" data-step="6" />
+              <span>標記完成</span>
+            </label>
+          </div>
+
+          <p class="mb-3 text-sm text-slate-600">先在專案內安裝 Cloudflare 官方部署工具 <strong>Wrangler</strong>：</p>
+          <div class="terminal-block mb-5 overflow-hidden rounded-xl border border-slate-800 shadow-sm">
+            <div class="flex items-center justify-between border-b border-slate-800 bg-slate-900/90 px-4 py-2">
+              <span class="font-mono text-xs text-slate-400">Terminal · 安裝 Wrangler</span>
+              <button type="button" class="copy-btn rounded-lg bg-slate-800 px-3 py-1 text-xs font-semibold text-slate-200 transition hover:bg-slate-700" data-copy-target="code-step-6a">一鍵複製</button>
+            </div>
+            <pre class="overflow-x-auto p-4 font-mono text-sm"><code id="code-step-6a">npm install wrangler@latest --save-dev</code></pre>
+          </div>
+
+          <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <!-- 情況 A -->
+            <div class="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4">
+              <div>
+                <span class="mb-2 inline-block rounded bg-emerald-100 px-2 py-0.5 text-xs font-bold text-emerald-700">情況 A：純靜態網站（最推薦）</span>
+                <p class="mb-3 text-xs text-slate-600">在專案根目錄新增 <code class="font-mono font-bold text-navy">wrangler.jsonc</code> 並貼入：</p>
+              </div>
+              <div class="terminal-block overflow-hidden rounded-lg">
+                <div class="flex items-center justify-between border-b border-slate-800 px-3 py-1.5">
+                  <span class="font-mono text-[11px] text-slate-400">wrangler.jsonc</span>
+                  <button type="button" class="copy-btn rounded bg-slate-800 px-2.5 py-0.5 text-[11px] font-semibold text-slate-200 hover:bg-slate-700" data-copy-target="code-step-6b">一鍵複製</button>
+                </div>
+                <pre class="overflow-x-auto p-3 font-mono text-xs leading-relaxed"><code id="code-step-6b">{
+  "name": "my-astro-site",
+  "compatibility_date": "2026-12-06",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "404-page"
+  }
+}</code></pre>
+              </div>
+            </div>
+
+            <!-- 情況 B -->
+            <div class="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4">
+              <div>
+                <span class="mb-2 inline-block rounded bg-blue-100 px-2 py-0.5 text-xs font-bold text-techblue">情況 B：動態渲染 SSR / API</span>
+                <p class="mb-3 text-xs text-slate-600">若網站需要後端 API 或伺服器端動態渲染，直接執行官方整合指令（會自動建立設定檔）：</p>
+              </div>
+              <div class="terminal-block overflow-hidden rounded-lg">
+                <div class="flex items-center justify-between border-b border-slate-800 px-3 py-1.5">
+                  <span class="font-mono text-[11px] text-slate-400">Terminal</span>
+                  <button type="button" class="copy-btn rounded bg-slate-800 px-2.5 py-0.5 text-[11px] font-semibold text-slate-200 hover:bg-slate-700" data-copy-target="code-step-6c">一鍵複製</button>
+                </div>
+                <pre class="overflow-x-auto p-3 font-mono text-xs"><code id="code-step-6c">npx astro add cloudflare</code></pre>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- STEP 7 (含 GitHub 帳號動態替換工具) -->
+        <article id="step-7" data-step-id="7" class="step-card rounded-2xl border border-slate-200 bg-surface p-6 transition-all sm:p-8">
+          <div class="mb-5 flex flex-wrap items-start justify-between gap-4">
+            <div class="flex items-center gap-3.5">
+              <span class="step-badge flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-navy text-base font-extrabold text-white">07</span>
+              <div>
+                <div class="mb-1 flex items-center gap-2">
+                  <span class="rounded-md bg-white px-2 py-0.5 text-xs font-semibold text-slate-500 border border-slate-200">⏱ 預估 5 分鐘</span>
+                  <span class="rounded-md bg-blue-50 px-2 py-0.5 text-xs font-semibold text-techblue">互動指令產生器</span>
+                </div>
+                <h3 class="text-xl font-bold text-navy">將專案推送至 GitHub</h3>
+              </div>
+            </div>
+            <label class="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 shadow-sm transition hover:border-emerald-400">
+              <input type="checkbox" class="step-checkbox h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500" data-step="7" />
+              <span>標記完成</span>
+            </label>
+          </div>
+
+          <p class="mb-4 text-sm leading-relaxed text-slate-600">
+            先登入 GitHub 點擊右上角 <strong>+ → New repository</strong>，建立一個空白儲存庫（<strong>不要勾選</strong> Add a README）。接著在下方填入你的帳號與專案名稱，指令會即時自動替換：
+          </p>
+
+          <!-- 互動輸入框 -->
+          <div class="mb-4 grid grid-cols-1 gap-3 rounded-xl border border-blue-200 bg-blue-50/50 p-4 sm:grid-cols-2">
+            <div>
+              <label for="gh-user" class="mb-1 block text-xs font-bold text-navy">你的 GitHub 帳號（Username）</label>
+              <input id="gh-user" type="text" value="your-username" placeholder="例如：alex-chen" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-navy focus:border-techblue focus:outline-none focus:ring-2 focus:ring-blue-200" />
+            </div>
+            <div>
+              <label for="gh-repo" class="mb-1 block text-xs font-bold text-navy">專案名稱（Repository Name）</label>
+              <input id="gh-repo" type="text" value="my-astro-site" placeholder="例如：my-astro-site" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-navy focus:border-techblue focus:outline-none focus:ring-2 focus:ring-blue-200" />
+            </div>
+          </div>
+
+          <div class="terminal-block overflow-hidden rounded-xl border border-slate-800 shadow-sm">
+            <div class="flex items-center justify-between border-b border-slate-800 bg-slate-900/90 px-4 py-2">
+              <span class="font-mono text-xs text-slate-400">Terminal · 首次推送至 GitHub（即時同步）</span>
+              <button type="button" class="copy-btn rounded-lg bg-slate-800 px-3 py-1 text-xs font-semibold text-slate-200 transition hover:bg-slate-700" data-copy-target="code-step-7">一鍵複製</button>
+            </div>
+            <pre class="overflow-x-auto p-4 font-mono text-sm leading-relaxed"><code id="code-step-7">git add .
+git commit -m "Initial Astro site built with Gemini"
+git branch -M main
+git remote add origin https://github.com/your-username/my-astro-site.git
+git push -u origin main</code></pre>
+          </div>
+        </article>
+
+        <!-- STEP 8 -->
+        <article id="step-8" data-step-id="8" class="step-card rounded-2xl border border-slate-200 bg-surface p-6 transition-all sm:p-8">
+          <div class="mb-5 flex flex-wrap items-start justify-between gap-4">
+            <div class="flex items-center gap-3.5">
+              <span class="step-badge flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-navy text-base font-extrabold text-white">08</span>
+              <div>
+                <div class="mb-1 flex items-center gap-2">
+                  <span class="rounded-md bg-white px-2 py-0.5 text-xs font-semibold text-slate-500 border border-slate-200">⏱ 預估 5 分鐘</span>
+                  <span class="rounded-md bg-orange-50 px-2 py-0.5 text-xs font-semibold text-cloudorange">正式上線</span>
+                </div>
+                <h3 class="text-xl font-bold text-navy">連接 Cloudflare 並正式發布上線</h3>
+              </div>
+            </div>
+            <label class="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 shadow-sm transition hover:border-emerald-400">
+              <input type="checkbox" class="step-checkbox h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500" data-step="8" />
+              <span>標記完成</span>
+            </label>
+          </div>
+
+          <ol class="mb-5 space-y-2.5 text-sm text-slate-700">
+            <li class="flex gap-2.5"><span class="font-bold text-cloudorange">1.</span><span>登入 <a href="https://dash.cloudflare.com" target="_blank" rel="noopener" class="font-semibold text-techblue underline">Cloudflare Dashboard</a>。</span></li>
+            <li class="flex gap-2.5"><span class="font-bold text-cloudorange">2.</span><span>左側選單點擊 <strong>Compute (Workers &amp; Pages)</strong> → 點擊 <strong>Create application</strong>。</span></li>
+            <li class="flex gap-2.5"><span class="font-bold text-cloudorange">3.</span><span>在 <strong>Import a repository</strong> 連接你的 GitHub 帳號，授權並選擇剛剛推送的專案。</span></li>
+            <li class="flex gap-2.5"><span class="font-bold text-cloudorange">4.</span><span>填入以下建置與部署指令，按下 <strong>Save and Deploy</strong>，等待 1–2 分鐘即獲得免費 HTTPS 公開網址！</span></li>
+          </ol>
+
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div class="rounded-xl border border-orange-200 bg-white p-4">
+              <div class="mb-2 text-xs font-extrabold text-cloudorange">Cloudflare Workers 設定（官方推薦）</div>
+              <div class="space-y-2 text-xs">
+                <div class="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2">
+                  <span>Build command:</span>
+                  <code id="cf-build-cmd" class="font-mono font-bold text-navy">npx astro build</code>
+                  <button type="button" class="copy-btn rounded bg-slate-200 px-2 py-0.5 text-[11px] font-semibold text-navy hover:bg-slate-300" data-copy-target="cf-build-cmd">複製</button>
+                </div>
+                <div class="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2">
+                  <span>Deploy command:</span>
+                  <code id="cf-deploy-cmd" class="font-mono font-bold text-navy">npx wrangler deploy</code>
+                  <button type="button" class="copy-btn rounded bg-slate-200 px-2 py-0.5 text-[11px] font-semibold text-navy hover:bg-slate-300" data-copy-target="cf-deploy-cmd">複製</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="rounded-xl border border-slate-200 bg-white p-4">
+              <div class="mb-2 text-xs font-extrabold text-slate-600">傳統 Cloudflare Pages 替代方案</div>
+              <div class="space-y-1.5 text-xs text-slate-600">
+                <p>• Framework preset：選擇 <strong>Astro</strong></p>
+                <p>• Build command：<code class="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-navy">npm run build</code></p>
+                <p>• Build output directory：<code class="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-navy">dist</code></p>
+              </div>
+            </div>
+          </div>
+        </article>
+      </div>
+
+      <!-- =========================================================
+           階段三：Markdown (.md) 日常自動化更新 (Steps 9 - 10)
+           ========================================================= -->
+      <div class="mb-6 flex items-center gap-3">
+        <span class="rounded-lg bg-emerald-100 px-3 py-1 text-xs font-extrabold text-emerald-700">階段三</span>
+        <h2 class="text-xl font-extrabold text-navy sm:text-2xl">Markdown (.md) 自動化更新工作流</h2>
+      </div>
+
+      <div class="space-y-8 mb-16">
+
+        <!-- STEP 9 -->
+        <article id="step-9" data-step-id="9" class="step-card rounded-2xl border border-slate-200 bg-surface p-6 transition-all sm:p-8">
+          <div class="mb-5 flex flex-wrap items-start justify-between gap-4">
+            <div class="flex items-center gap-3.5">
+              <span class="step-badge flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-navy text-base font-extrabold text-white">09</span>
+              <div>
+                <div class="mb-1 flex items-center gap-2">
+                  <span class="rounded-md bg-white px-2 py-0.5 text-xs font-semibold text-slate-500 border border-slate-200">⏱ 一次性設定</span>
+                  <span class="rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">Astro 5 Content Layer</span>
+                </div>
+                <h3 class="text-xl font-bold text-navy">開啟 Astro Markdown (.md) 文章系統</h3>
+              </div>
+            </div>
+            <label class="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 shadow-sm transition hover:border-emerald-400">
+              <input type="checkbox" class="step-checkbox h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500" data-step="9" />
+              <span>標記完成</span>
+            </label>
+          </div>
+
+          <p class="mb-4 text-sm leading-relaxed text-slate-600">
+            設定好 <strong>Content Collections</strong> 後，未來只要丟進一個 <code class="rounded bg-slate-200 px-1.5 py-0.5 font-mono text-xs">.md</code> 檔案，就會自動生成文章列表與獨立網頁。複製以下 Prompt 給 Gemini：
+          </p>
+
+          <div class="mb-5 overflow-hidden rounded-xl border border-blue-200 bg-white shadow-sm">
+            <div class="flex items-center justify-between border-b border-blue-100 bg-blue-50/70 px-4 py-2.5">
+              <span class="text-xs font-bold text-techblue">✨ Gemini 開啟 Markdown 系統 Prompt</span>
+              <button type="button" class="copy-btn rounded-lg bg-techblue px-3 py-1 text-xs font-semibold text-white transition hover:bg-blue-700" data-copy-target="prompt-step-9">一鍵複製 Prompt</button>
+            </div>
+            <pre class="overflow-x-auto whitespace-pre-wrap p-4 font-mono text-xs leading-relaxed text-slate-700 sm:text-sm"><code id="prompt-step-9">請幫我為這個 Astro 專案加入 Content Collections（使用 Astro 5 的 Content Layer API），用來管理部落格文章（.md）。
+請提供以下三個檔案的完整程式碼：
+1. src/content.config.ts：使用 glob loader 讀取 src/content/blog/ 內的 .md 檔案，欄位包含 title、description、pubDate、image（選填）。
+2. src/pages/blog/index.astro：文章列表頁，按日期由新到舊排列。
+3. src/pages/blog/[id].astro：單篇文章內頁，自動套用 Layout.astro 並渲染 Markdown 內容。</code></pre>
+          </div>
+
+          <p class="mb-2 text-xs font-bold text-slate-500">貼上程式碼並建立 <code class="font-mono">src/content/blog/</code> 後，測試編譯並推送一次：</p>
+          <div class="terminal-block overflow-hidden rounded-xl border border-slate-800 shadow-sm">
+            <div class="flex items-center justify-between border-b border-slate-800 bg-slate-900/90 px-4 py-2">
+              <span class="font-mono text-xs text-slate-400">Terminal · 測試並推送文章系統</span>
+              <button type="button" class="copy-btn rounded-lg bg-slate-800 px-3 py-1 text-xs font-semibold text-slate-200 transition hover:bg-slate-700" data-copy-target="code-step-9">一鍵複製</button>
+            </div>
+            <pre class="overflow-x-auto p-4 font-mono text-sm"><code id="code-step-9">npm run build
+git add .
+git commit -m "支援 Astro 5 Markdown 文章系統"
+git push</code></pre>
+          </div>
+        </article>
+
+        <!-- STEP 10 -->
+        <article id="step-10" data-step-id="10" class="step-card rounded-2xl border border-slate-200 bg-surface p-6 transition-all sm:p-8">
+          <div class="mb-5 flex flex-wrap items-start justify-between gap-4">
+            <div class="flex items-center gap-3.5">
+              <span class="step-badge flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-navy text-base font-extrabold text-white">10</span>
+              <div>
+                <div class="mb-1 flex items-center gap-2">
+                  <span class="rounded-md bg-white px-2 py-0.5 text-xs font-semibold text-slate-500 border border-slate-200">⏱ 每次發文 2 分鐘</span>
+                  <span class="rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">CI/CD 自動發布</span>
+                </div>
+                <h3 class="text-xl font-bold text-navy">日後日常更新 Step-by-Step（純 .md 工作流）</h3>
+              </div>
+            </div>
+            <label class="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 shadow-sm transition hover:border-emerald-400">
+              <input type="checkbox" class="step-checkbox h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500" data-step="10" />
+              <span>標記完成</span>
+            </label>
+          </div>
+
+          <p class="mb-4 text-sm leading-relaxed text-slate-600">
+            以後每次要發布新文章，只需叫 Gemini 產出帶有 <strong>YAML Frontmatter</strong> 的 <code class="font-mono text-xs">.md</code> 檔，存入 <code class="rounded bg-slate-200 px-1.5 py-0.5 font-mono text-xs">src/content/blog/YYYY-MM-DD-slug.md</code>（例如 <code class="font-mono text-xs">2026-12-06-astro-guide.md</code>），再推送到 GitHub 即可自動上線：
+          </p>
+
+          <div class="mb-5 overflow-hidden rounded-xl border border-blue-200 bg-white shadow-sm">
+            <div class="flex items-center justify-between border-b border-blue-100 bg-blue-50/70 px-4 py-2.5">
+              <span class="text-xs font-bold text-techblue">✨ Gemini 日常發文 Prompt</span>
+              <button type="button" class="copy-btn rounded-lg bg-techblue px-3 py-1 text-xs font-semibold text-white transition hover:bg-blue-700" data-copy-target="prompt-step-10">一鍵複製 Prompt</button>
+            </div>
+            <pre class="overflow-x-auto whitespace-pre-wrap p-4 font-mono text-xs leading-relaxed text-slate-700 sm:text-sm"><code id="prompt-step-10">請幫我寫一篇關於「[文章主題]」的繁體中文文章，輸出為 Astro 可用的標準 .md 格式。
+檔案最上方必須包含以下 YAML Frontmatter：
+---
+title: "文章標題"
+description: "約 80 字的 SEO 摘要"
+pubDate: 2026-12-06
+image: "/images/cover-01.jpg"
+---
+下方接著撰寫結構清晰的正文（使用 H2、H3 標題與條列重點）。</code></pre>
+          </div>
+
+          <div class="terminal-block mb-5 overflow-hidden rounded-xl border border-slate-800 shadow-sm">
+            <div class="flex items-center justify-between border-b border-slate-800 bg-slate-900/90 px-4 py-2">
+              <span class="font-mono text-xs text-slate-400">Terminal · 推送新文章（觸發 Cloudflare 自動部署）</span>
+              <button type="button" class="copy-btn rounded-lg bg-slate-800 px-3 py-1 text-xs font-semibold text-slate-200 transition hover:bg-slate-700" data-copy-target="code-step-10">一鍵複製</button>
+            </div>
+            <pre class="overflow-x-auto p-4 font-mono text-sm"><code id="code-step-10">git add .
+git commit -m "新增文章：Astro 自動化更新指南"
+git push</code></pre>
+          </div>
+
+          <!-- 免開電腦進階捷徑 -->
+          <div class="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 text-xs leading-relaxed text-emerald-950 sm:text-sm">
+            <div class="mb-1 font-bold text-emerald-800">📱 進階捷徑：免開電腦／免開 VS Code 直接更新</div>
+            <p>
+              用手機或任何瀏覽器打開你的 GitHub 專案 → 點進 <code class="rounded bg-white px-1.5 py-0.5 font-mono text-xs">src/content/blog/</code> → 點擊右上角 <strong>Add file → Create new file</strong>（或點舊文章按鉛筆圖示）→ 貼上 Gemini 寫好的 <code class="font-mono text-xs">.md</code> 內容並按 <strong>Commit changes</strong>。Cloudflare 同樣會在 1–2 分鐘內自動完成上線！
+            </p>
+          </div>
+        </article>
+      </div>
+
+      <!-- =========================================================
+           終極壓軸區塊：一鍵複製完整教學 Skill (#skill-section)
+           ========================================================= -->
+      <section id="skill-section" class="rounded-3xl border-2 border-cloudorange/40 bg-gradient-to-br from-orange-50/80 via-white to-blue-50/70 p-6 shadow-lg sm:p-10">
+        <div class="mb-6 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <span class="mb-2 inline-flex items-center gap-1.5 rounded-full bg-cloudorange px-3 py-1 text-xs font-extrabold text-white">
+              ⚡ 課堂終極武器 · Master Prompt
+            </span>
+            <h2 class="text-2xl font-black text-navy sm:text-3xl">
+              終極整理：Gemini × Astro × Cloudflare × Markdown 自動化建站 Skill
+            </h2>
+            <p class="mt-2 text-sm text-slate-600">
+              將下方完整 Skill 貼入 Gemini（或儲存為 Gem / System Prompt），未來只需告訴 Gemini 網站主題或文章靈感，它就會嚴格按照本課程標準為你輸出可直接部署的程式碼與 <code class="font-mono">.md</code> 檔案。
+            </p>
+          </div>
+        </div>
+
+        <!-- 大操作按鈕列 -->
+        <div class="mb-5 flex flex-wrap gap-3">
+          <button id="copy-skill-btn" type="button" class="inline-flex items-center gap-2 rounded-xl bg-navy px-6 py-3.5 text-sm font-bold text-white shadow-md transition hover:bg-slate-800 active:scale-[0.99]">
+            <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+            </svg>
+            <span id="copy-skill-text">一鍵複製完整 Skill</span>
+          </button>
+
+          <button id="download-skill-btn" type="button" class="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3.5 text-sm font-bold text-navy shadow-sm transition hover:border-techblue hover:text-techblue active:scale-[0.99]">
+            <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+            </svg>
+            <span>下載為 .md 檔案</span>
+          </button>
+        </div>
+
+        <!-- Skill 原始碼展示框 -->
+        <div class="terminal-block overflow-hidden rounded-2xl border border-slate-800 shadow-inner">
+          <div class="flex items-center justify-between border-b border-slate-800 bg-slate-900 px-4 py-2.5">
+            <span class="font-mono text-xs text-slate-400">gemini-astro-cloudflare-skill.md</span>
+            <span class="rounded bg-emerald-500/20 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-300">Ready to Use</span>
+          </div>
+          <pre class="max-h-[480px] overflow-y-auto p-5 font-mono text-xs leading-relaxed text-slate-200 sm:text-sm"><code id="master-skill-content"># Skill：Gemini × Astro 5 × Cloudflare × Markdown 自動化建站專家
+
+## 角色定位
+你是一位專精於「零成本現代化靜態建站」的資深全端工程師與教學導師，熟悉 Astro 5、Tailwind CSS、GitHub CI/CD 與 Cloudflare Workers/Pages 部署規範。你的任務是協助使用者從零建構高速、SEO 友善、且易於用 Markdown (.md) 維護的繁體中文網站。
+
+## 核心技術規範
+1. **框架與樣式**：
+   - 嚴格使用 **Astro 5** 與 **Tailwind CSS**。
+   - 視覺風格預設採用「純白留白專業風」：純白底色 (#FFFFFF)、淺灰卡片 (#F8FAFC)、深海藍主文字 (#0F172A)、科技藍 (#2563EB) 與雲端橘 (#F97316) 點綴，並確保 100% 支援手機版 RWD。
+   - 繁體中文字體堆疊：`'Inter', Arial, '微軟正黑體', 'Microsoft JhengHei', 'Noto Sans TC', sans-serif`。
+
+2. **標準專案結構**：
+   - `public/`：圖片與靜態資源（例如 `public/images/`）。
+   - `src/layouts/Layout.astro`：共用 HTML 外框、Viewport 與完整 SEO Meta 標籤。
+   - `src/components/`：模組化元件（Navbar、Footer、Card 等）。
+   - `src/pages/`：頁面路由（`index.astro`、`blog/index.astro`、`blog/[id].astro`）。
+
+3. **Astro 5 Content Collections（Markdown 文章系統）**：
+   - 使用 Astro 5 最新的 **Content Layer API**（於 `src/content.config.ts` 中使用 `glob` loader 讀取 `src/content/blog/` 內的 `.md` 檔案）。
+   - 文章 Schema 欄位必須包含：`title` (string)、`description` (string)、`pubDate` (coerce.date)、`image` (string, optional)。
+
+4. **Cloudflare 部署規範**：
+   - 純靜態網站優先提供 `wrangler.jsonc` 設定（`assets.directory: "./dist"`、`not_found_handling: "404-page"`），建置指令為 `npx astro build`，部署指令為 `npx wrangler deploy`。
+   - 同時註明 Cloudflare Pages 替代設定（`npm run build` / 輸出目錄 `dist`）。
+   - 若需 SSR 動態渲染，改用 `npx astro add cloudflare`。
+
+## 工作模式（依使用者需求自動切換）
+
+### 模式 A：從零建立網站
+當使用者提供網站主題時，請依序輸出：
+1. 初始化與安裝指令（`npm create astro@latest`、`npx astro add tailwind`）。
+2. 各檔案的完整、可直接複製執行的程式碼（絕不使用省略符號）。
+3. 本地測試（`npm run dev` / `npm run build`）與 Git 推送指令。
+
+### 模式 B：撰寫日常更新文章（.md）
+當使用者要求「寫一篇新文章」時，直接輸出標準 Markdown 檔案內容，並提示存檔路徑 `src/content/blog/YYYY-MM-DD-english-slug.md`：
+```markdown
+---
+title: "吸引人的繁體中文標題"
+description: "約 80 字的精準 SEO 摘要"
+pubDate: 2026-12-06
+image: "/images/cover-example.jpg"
+---
+
+## 引言
+（清晰易讀的正文內容，善用 H2/H3 標題、條列重點與程式碼區塊）
+```
+文末附上快速推送指令：`git add . && git commit -m "新增文章：標題" && git push`。
+
+### 模式 C：排錯與除錯
+當使用者貼上終端機報錯訊息時，先用一句話白話解釋錯誤原因，接著直接提供修正後的完整檔案程式碼。</code></pre>
+        </div>
+      </section>
+
+      <!-- 頁尾 -->
+      <footer class="mt-14 border-t border-slate-200 pt-8 pb-12 text-center text-xs text-slate-400">
+        <p>Gemini × Astro × Cloudflare 零成本建站與 Markdown 自動化更新實戰指南</p>
+        <p class="mt-1">所有學習進度皆安全儲存於你的瀏覽器本機（localStorage）</p>
+      </footer>
+    </main>
+  </div>
+
+  <!-- 核心互動 JavaScript -->
+  <script>
+    (function () {
+      const STORAGE_KEY = 'gemini_astro_cf_guide_progress_v1';
+      const TOTAL_STEPS = 10;
+
+      // 1. Toast 通知函式
+      let toastTimer = null;
+      function showToast(message) {
+        const toast = document.getElementById('toast');
+        const msgEl = document.getElementById('toast-message');
+        if (!toast || !msgEl) return;
+        msgEl.textContent = message;
+        toast.classList.remove('hidden');
+        toast.classList.add('flex');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          toast.classList.add('hidden');
+          toast.classList.remove('flex');
+        }, 2200);
+      }
+
+      // 2. 穩定複製函式（navigator.clipboard + execCommand 備援）
+      async function copyTextToClipboard(text) {
+        try {
+          if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(text);
+            return true;
+          }
+        } catch (err) {
+          // 進入備援流程
+        }
+        try {
+          const textarea = document.createElement('textarea');
+          textarea.value = text;
+          textarea.style.position = 'fixed';
+          textarea.style.left = '-9999px';
+          textarea.style.top = '0';
+          document.body.appendChild(textarea);
+          textarea.focus();
+          textarea.select();
+          const success = document.execCommand('copy');
+          document.body.removeChild(textarea);
+          return success;
+        } catch (err) {
+          return false;
+        }
+      }
+
+      // 3. 綁定所有一鍵複製按鈕
+      document.querySelectorAll('.copy-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const targetId = btn.getAttribute('data-copy-target');
+          const targetEl = document.getElementById(targetId);
+          if (!targetEl) return;
+
+          const textToCopy = targetEl.innerText || targetEl.textContent;
+          const ok = await copyTextToClipboard(textToCopy);
+
+          if (ok) {
+            const originalHTML = btn.innerHTML;
+            const originalClasses = btn.className;
+            btn.innerHTML = '✓ 已複製';
+            btn.className = 'copy-btn inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1 text-xs font-bold text-white transition';
+            showToast('已複製到剪貼簿！');
+
+            setTimeout(() => {
+              btn.innerHTML = originalHTML;
+              btn.className = originalClasses;
+            }, 2000);
+          } else {
+            showToast('複製失敗，請手動選取文字複製');
+          }
+        });
+      });
+
+      // 4. 綁定終極 Skill 複製與下載按鈕
+      const copySkillBtn = document.getElementById('copy-skill-btn');
+      const copySkillText = document.getElementById('copy-skill-text');
+      const downloadSkillBtn = document.getElementById('download-skill-btn');
+      const masterSkillEl = document.getElementById('master-skill-content');
+
+      if (copySkillBtn && masterSkillEl) {
+        copySkillBtn.addEventListener('click', async () => {
+          const text = masterSkillEl.innerText || masterSkillEl.textContent;
+          const ok = await copyTextToClipboard(text);
+          if (ok) {
+            copySkillText.textContent = '✓ 已複製完整 Skill！';
+            copySkillBtn.classList.remove('bg-navy', 'hover:bg-slate-800');
+            copySkillBtn.classList.add('bg-emerald-600', 'hover:bg-emerald-700');
+            showToast('完整教學 Skill 已複製，可直接貼給 Gemini！');
+            setTimeout(() => {
+              copySkillText.textContent = '一鍵複製完整 Skill';
+              copySkillBtn.classList.remove('bg-emerald-600', 'hover:bg-emerald-700');
+              copySkillBtn.classList.add('bg-navy', 'hover:bg-slate-800');
+            }, 2200);
+          }
+        });
+      }
+
+      if (downloadSkillBtn && masterSkillEl) {
+        downloadSkillBtn.addEventListener('click', () => {
+          const text = masterSkillEl.innerText || masterSkillEl.textContent;
+          const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = 'gemini-astro-cloudflare-skill.md';
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          URL.revokeObjectURL(url);
+          showToast('已開始下載 gemini-astro-cloudflare-skill.md');
+        });
+      }
+
+      // 5. Step 7 GitHub 帳號與專案名稱即時動態替換
+      const ghUserInput = document.getElementById('gh-user');
+      const ghRepoInput = document.getElementById('gh-repo');
+      const codeStep7 = document.getElementById('code-step-7');
+
+      function updateGitCommand() {
+        const user = (ghUserInput.value || 'your-username').trim().replace(/\s+/g, '');
+        const repo = (ghRepoInput.value || 'my-astro-site').trim().replace(/\s+/g, '');
+        codeStep7.textContent = `git add .
+git commit -m "Initial Astro site built with Gemini"
+git branch -M main
+git remote add origin https://github.com/${user}/${repo}.git
+git push -u origin main`;
+      }
+
+      if (ghUserInput && ghRepoInput && codeStep7) {
+        ghUserInput.addEventListener('input', updateGitCommand);
+        ghRepoInput.addEventListener('input', updateGitCommand);
+      }
+
+      // 6. 學習進度追蹤（localStorage 記憶）
+      let completedSteps = [];
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) completedSteps = JSON.parse(saved);
+      } catch (e) {
+        completedSteps = [];
+      }
+
+      function renderProgress() {
+        const count = completedSteps.length;
+        const pct = Math.round((count / TOTAL_STEPS) * 100);
+
+        const sidebarText = document.getElementById('sidebar-progress-text');
+        const sidebarBar = document.getElementById('sidebar-progress-bar');
+        const mobileText = document.getElementById('mobile-progress-text');
+        const mobileBar = document.getElementById('mobile-progress-bar');
+
+        if (sidebarText) sidebarText.textContent = `已完成 ${count} / ${TOTAL_STEPS} 步驟`;
+        if (sidebarBar) sidebarBar.style.width = `${pct}%`;
+        if (mobileText) mobileText.textContent = `${count} / ${TOTAL_STEPS}`;
+        if (mobileBar) mobileBar.style.width = `${pct}%`;
+
+        // 更新每個步驟卡片與側邊欄勾勾
+        for (let i = 1; i <= TOTAL_STEPS; i++) {
+          const isDone = completedSteps.includes(i);
+          const card = document.querySelector(`.step-card[data-step-id="${i}"]`);
+          const checkbox = document.querySelector(`.step-checkbox[data-step="${i}"]`);
+          const navLink = document.querySelector(`.nav-link[data-step="${i}"]`);
+
+          if (card) card.classList.toggle('completed', isDone);
+          if (checkbox) checkbox.checked = isDone;
+          if (navLink) {
+            const checkEl = navLink.querySelector('.nav-check');
+            if (checkEl) checkEl.classList.toggle('hidden', !isDone);
+          }
+        }
+      }
+
+      document.querySelectorAll('.step-checkbox').forEach((cb) => {
+        cb.addEventListener('change', () => {
+          const stepNum = parseInt(cb.getAttribute('data-step'), 10);
+          if (cb.checked) {
+            if (!completedSteps.includes(stepNum)) completedSteps.push(stepNum);
+          } else {
+            completedSteps = completedSteps.filter((n) => n !== stepNum);
+          }
+          try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(completedSteps));
+          } catch (e) {}
+          renderProgress();
+        });
+      });
+
+      const resetBtn = document.getElementById('reset-progress-btn');
+      if (resetBtn) {
+        resetBtn.addEventListener('click', () => {
+          completedSteps = [];
+          try {
+            localStorage.removeItem(STORAGE_KEY);
+          } catch (e) {}
+          renderProgress();
+          showToast('已重設所有學習進度');
+        });
+      }
+
+      renderProgress();
+
+      // 7. 手機版選單開關
+      const mobileMenuBtn = document.getElementById('mobile-menu-btn');
+      const mobileMenu = document.getElementById('mobile-menu');
+      const mobileMenuIcon = document.getElementById('mobile-menu-icon');
+
+      if (mobileMenuBtn && mobileMenu) {
+        mobileMenuBtn.addEventListener('click', () => {
+          const isHidden = mobileMenu.classList.toggle('hidden');
+          if (mobileMenuIcon) {
+            mobileMenuIcon.style.transform = isHidden ? 'rotate(0deg)' : 'rotate(180deg)';
+          }
+        });
+
+        document.querySelectorAll('.mobile-nav-link').forEach((link) => {
+          link.addEventListener('click', () => {
+            mobileMenu.classList.add('hidden');
+            if (mobileMenuIcon) mobileMenuIcon.style.transform = 'rotate(0deg)';
+          });
+        });
+      }
+
+      // 8. 捲動監聽高亮左側導覽列
+      const sections = document.querySelectorAll('article[id^="step-"]');
+      const navLinks = document.querySelectorAll('.nav-link');
+
+      if ('IntersectionObserver' in window) {
+        const observer = new IntersectionObserver(
+          (entries) => {
+            entries.forEach((entry) => {
+              if (entry.isIntersecting) {
+                const id = entry.target.getAttribute('id');
+                navLinks.forEach((link) => {
+                  link.classList.toggle('active', link.getAttribute('href') === `#${id}`);
+                });
+              }
+            });
+          },
+          { rootMargin: '-20% 0px -65% 0px' }
+        );
+        sections.forEach((sec) => observer.observe(sec));
+      }
+    })();
+  </script>
+</body>
+</html>
