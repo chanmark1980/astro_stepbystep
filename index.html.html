@@ -661,13 +661,22 @@ npm run build</code></pre>
             <pre class="overflow-x-auto p-4 font-mono text-sm"><code id="code-step-6a">npm install wrangler@latest --save-dev</code></pre>
           </div>
 
-          <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <!-- 情況 A -->
-            <div class="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4">
-              <div>
-                <span class="mb-2 inline-block rounded bg-emerald-100 px-2 py-0.5 text-xs font-bold text-emerald-700">情況 A：純靜態網站（最推薦）</span>
-                <p class="mb-3 text-xs text-slate-600">在專案根目錄新增 <code class="font-mono font-bold text-navy">wrangler.jsonc</code> 並貼入：</p>
-              </div>
+          <!-- 步驟 6：Tab 切換（純靜態網站 vs SSR 動態網站） -->
+          <div class="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+            <div class="mb-4 flex flex-wrap gap-2 border-b border-slate-100 pb-3" role="tablist" aria-label="Cloudflare 部署模式切換">
+              <button type="button" role="tab" aria-selected="true" data-cf-tab="static" class="cf-tab-btn rounded-lg bg-techblue px-3.5 py-2 text-xs font-bold text-white shadow-sm transition">
+                純靜態網站（wrangler.jsonc · 推薦）
+              </button>
+              <button type="button" role="tab" aria-selected="false" data-cf-tab="ssr" class="cf-tab-btn rounded-lg bg-slate-100 px-3.5 py-2 text-xs font-bold text-slate-600 transition hover:bg-slate-200">
+                SSR 動態網站（npx astro add cloudflare）
+              </button>
+            </div>
+
+            <!-- Tab 內容 A：純靜態網站 -->
+            <div id="cf-panel-static" class="cf-tab-panel">
+              <p class="mb-3 text-xs text-slate-600 sm:text-sm">
+                大多數展示型網站與 Markdown 部落格皆適用。請在專案根目錄新增 <code class="rounded bg-slate-100 px-1.5 py-0.5 font-mono font-bold text-navy">wrangler.jsonc</code> 並貼入以下設定：
+              </p>
               <div class="terminal-block overflow-hidden rounded-lg">
                 <div class="flex items-center justify-between border-b border-slate-800 px-3 py-1.5">
                   <span class="font-mono text-[11px] text-slate-400">wrangler.jsonc</span>
@@ -684,15 +693,14 @@ npm run build</code></pre>
               </div>
             </div>
 
-            <!-- 情況 B -->
-            <div class="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4">
-              <div>
-                <span class="mb-2 inline-block rounded bg-blue-100 px-2 py-0.5 text-xs font-bold text-techblue">情況 B：動態渲染 SSR / API</span>
-                <p class="mb-3 text-xs text-slate-600">若網站需要後端 API 或伺服器端動態渲染，直接執行官方整合指令（會自動建立設定檔）：</p>
-              </div>
+            <!-- Tab 內容 B：SSR 動態網站 -->
+            <div id="cf-panel-ssr" class="cf-tab-panel hidden">
+              <p class="mb-3 text-xs text-slate-600 sm:text-sm">
+                若網站需要後端 API 路由或伺服器端動態渲染（SSR），直接執行官方整合指令，Astro 會自動安裝並建立設定檔：
+              </p>
               <div class="terminal-block overflow-hidden rounded-lg">
                 <div class="flex items-center justify-between border-b border-slate-800 px-3 py-1.5">
-                  <span class="font-mono text-[11px] text-slate-400">Terminal</span>
+                  <span class="font-mono text-[11px] text-slate-400">Terminal · SSR 整合</span>
                   <button type="button" class="copy-btn rounded bg-slate-800 px-2.5 py-0.5 text-[11px] font-semibold text-slate-200 hover:bg-slate-700" data-copy-target="code-step-6c">一鍵複製</button>
                 </div>
                 <pre class="overflow-x-auto p-3 font-mono text-xs"><code id="code-step-6c">npx astro add cloudflare</code></pre>
@@ -934,7 +942,7 @@ git push</code></pre>
               終極整理：Gemini × Astro × Cloudflare × Markdown 自動化建站 Skill
             </h2>
             <p class="mt-2 text-sm text-slate-600">
-              將下方完整 Skill 貼入 Gemini（或儲存為 Gem / System Prompt），未來只需告訴 Gemini 網站主題或文章靈感，它就會嚴格按照本課程標準為你輸出可直接部署的程式碼與 <code class="font-mono">.md</code> 檔案。
+              將下方完整 Skill 貼入 Gemini，未來只需告訴 Gemini 網站主題或文章靈感，它就會嚴格按照本課程標準為你輸出可直接部署的程式碼與 <code class="font-mono">.md</code> 檔案。
             </p>
           </div>
         </div>
@@ -1159,6 +1167,28 @@ git push -u origin main`;
         ghUserInput.addEventListener('input', updateGitCommand);
         ghRepoInput.addEventListener('input', updateGitCommand);
       }
+
+      // 5.5 步驟 6：Cloudflare 部署模式 Tab 切換
+      const cfTabBtns = document.querySelectorAll('.cf-tab-btn');
+      const cfPanelStatic = document.getElementById('cf-panel-static');
+      const cfPanelSsr = document.getElementById('cf-panel-ssr');
+
+      cfTabBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const mode = btn.getAttribute('data-cf-tab');
+          cfTabBtns.forEach((b) => {
+            const isActive = b.getAttribute('data-cf-tab') === mode;
+            b.setAttribute('aria-selected', isActive ? 'true' : 'false');
+            b.className = isActive
+              ? 'cf-tab-btn rounded-lg bg-techblue px-3.5 py-2 text-xs font-bold text-white shadow-sm transition'
+              : 'cf-tab-btn rounded-lg bg-slate-100 px-3.5 py-2 text-xs font-bold text-slate-600 transition hover:bg-slate-200';
+          });
+          if (cfPanelStatic && cfPanelSsr) {
+            cfPanelStatic.classList.toggle('hidden', mode !== 'static');
+            cfPanelSsr.classList.toggle('hidden', mode !== 'ssr');
+          }
+        });
+      });
 
       // 6. 學習進度追蹤（localStorage 記憶）
       let completedSteps = [];
